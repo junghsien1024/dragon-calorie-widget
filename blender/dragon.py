@@ -9,6 +9,9 @@ from mathutils.bvhtree import BVHTree
 
 BODIES = ["frail", "fit", "normal", "chubby", "round"]
 MOODS = ["hungry", "fired", "stuffed", "happy", "waiting"]
+# more poses, each built on one of the moods: <mood>tap is the answer to a tap on the dragon
+POSES = {"hungrytap": "hungry", "firedtap": "fired", "stuffedtap": "stuffed", "happytap": "happy", "waitingtap": "waiting",
+         "eat": "happy", "sleep": "stuffed", "stretch": "happy", "meal": "waiting"}
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--only", default="")
@@ -244,18 +247,29 @@ class Face:
         self.objs += tube(P, radii, m, n=30, seg=14)
 
 
-def eyes(f, mood, kind):
+def eyes(f, mood, kind, pose=""):
     ex, ez, w, h = .43, -.02, .25, .30
     if kind == "round":
         ex, w, h = .47, .24, .27
     for s in (-1, 1):
         c = (s * ex, ez)
-        if mood == "happy":
+        if pose == "sleep":
+            f.line([(s * (ex - .23), ez + .04), (s * (ex - .12), ez - .08), (s * ex, ez - .12), (s * (ex + .12), ez - .08), (s * (ex + .23), ez + .04)], [.022, .04, .045, .04, .022], "brown")
+            continue
+        if pose in ("stuffedtap", "stretch"):  # squeezed shut: > <
+            f.line([(s * (ex + .20), ez + .17), (s * (ex + .02), ez + .06), (s * (ex - .17), ez)], [.024, .042, .042], "brown")
+            f.line([(s * (ex + .20), ez - .15), (s * (ex + .02), ez - .05), (s * (ex - .17), ez)], [.024, .042, .042], "brown")
+            if pose == "stretch":
+                f.oval((s * (ex + .20), ez - .27), .055, .08, "tear", .02, .05)
+            continue
+        if mood == "happy" and not (pose == "happytap" and s > 0):  # a tap makes it wink
             f.line([(s * (ex - .23), ez - .06), (s * (ex - .12), ez + .10), (s * ex, ez + .15), (s * (ex + .12), ez + .10), (s * (ex + .23), ez - .06)], [.022, .04, .045, .04, .022], "brown")
             f.line([(s * (ex - .20), ez + .33), (s * (ex + .02), ez + .43), (s * (ex + .22), ez + .36)], [.028, .05, .025], "brown")
             continue
         f.oval(c, w, h, "white", .004, .035)
-        look = {"hungry": (.02, -.11), "fired": (-s * .05, 0), "stuffed": (.02, -.05), "waiting": (0, .03)}[mood]
+        look = {"hungry": (.02, -.11), "fired": (-s * .05, 0), "stuffed": (.02, -.05), "waiting": (0, .03), "happy": (0, .02)}[mood]
+        if pose == "hungrytap":
+            look = (0, .07)
         i = (c[0] + look[0], c[1] + look[1])
         f.oval(i, .165, .195, "iris", .045, .012)
         f.oval((i[0], i[1] + .035), .125, .15, "pupil", .060, .01)
@@ -272,19 +286,28 @@ def eyes(f, mood, kind):
             "fired":   [(.17, .27), (.36, .40), (.64, .46)],
             "stuffed": [(.24, .43), (.43, .50), (.64, .42)],
             "waiting": [(.24, .42), (.43, .52), (.63, .46)] if s < 0 else [(.24, .48), (.43, .60), (.63, .54)],
+            "happy":   [(.22, .46), (.43, .57), (.64, .49)],
         }[mood]
         f.line([(s * x, ez + z) for x, z in b], [.030, .055, .026], "brown", .025)
-        if mood == "hungry":
+        if mood == "hungry" and not pose:
             f.oval((s * (ex + .10), ez - .30), .10, .055, "tear", .02, .05)
             f.oval((s * (ex + .16), ez - .43), .045, .07, "tear", .01, .045)
 
 
-def mouth(f, mood, kind):
+def mouth(f, mood, kind, pose=""):
     z = -.40
+    mood = {"waitingtap": "happy", "sleep": "waiting"}.get(pose, mood)
     big = 1.25 if kind == "round" else 1.0
     for s in (-1, 1):
         f.oval((s * .085, -.215), .030, .024, "mouth", .004)
-    if mood in ("happy", "fired"):
+    if pose in ("stretch", "stuffedtap"):  # a yawn, a burp
+        q = 1.0 if pose == "stretch" else .85
+        f.oval((0, z - .04), .20 * q, .23 * q, "mouth", .006)
+        f.oval((0, z - .15 * q), .13 * q, .085 * q, "tongue", .012, .02)
+        fx, fz = .13, z + .13
+    elif mood in ("happy", "fired"):
+        if pose == "firedtap":
+            big *= 1.22
         f.oval((0, z), .30 * big, .30 * big, "mouth", .006, 0, cut="down")
         f.oval((0, z - .19 * big), .17 * big, .09 * big, "tongue", .012, .02)
         fx, fz = .22 * big, z - .02
@@ -301,7 +324,9 @@ def mouth(f, mood, kind):
     for s in (-1, 1):
         p = f.at(s * fx, fz, .012)
         f.objs += tube([p, p + Vector((0, -.012, -.07)), p + Vector((0, -.006, -.135))], [.045, .035, .006], "cream", n=12, seg=12)
-    if mood == "stuffed":
+    if pose == "hungrytap":  # drool
+        f.oval((.20, z - .16), .045, .11, "tear", .02, .04)
+    if mood == "stuffed" or pose in ("sleep", "eat", "happytap", "hungrytap"):
         for s in (-1, 1):
             f.oval((s * .68, -.27), .20, .13, "blush", .006, .02)
 
@@ -359,11 +384,21 @@ def bubble(c, k=1.0):
     c = Vector(c)
     for x, z, r in ((0, 0, .36), (-.34, -.02, .27), (.34, 0, .27), (-.18, .22, .27), (.18, .23, .27), (-.18, -.20, .25), (.18, -.20, .25)):
         ball(c + Vector((x, 0, z)) * k, (r * k, .16 * k, r * k), "cloud")
-    d = c + Vector((0, -.30 * k, 0))
+    drumstick(c + Vector((0, -.30 * k, 0)), k)
+
+
+def drumstick(d, k=1.0):
     ball(d + Vector((.12, 0, .06)) * k, (.23 * k, .15 * k, .19 * k), "meat", Matrix.Rotation(math.radians(-32), 3, "Y"))
     tube([d + Vector((-.02, 0, -.03)) * k, d + Vector((-.16, 0, -.13)) * k, d + Vector((-.27, 0, -.20)) * k], [.10 * k, .05 * k, .042 * k], "cream")
     for x, z in ((-.31, -.17), (-.27, -.26)):
         ball(d + Vector((x, 0, z)) * k, .062 * k, "cream", seg=20)
+
+
+def letters(body, loc, size=.95, m="orange", tilt=12):
+    cu = bpy.data.curves.new("q", "FONT"); cu.body = body; cu.size = size; cu.extrude = .07; cu.bevel_depth = .045 * size; cu.bevel_resolution = 4
+    o = bpy.data.objects.new("q", cu); bpy.context.scene.collection.objects.link(o)
+    cu.materials.append(MATS[m])
+    o.location = loc; o.rotation_euler = (math.radians(90), math.radians(tilt), YAW)
 
 
 # ---------- the dragon ----------
@@ -371,7 +406,8 @@ def limb(o, i, r0, r1, mid, m="teal"):
     return tube([o, mid, i], [r0, (r0 + r1) / 2 * 1.02, r1], m, n=26)
 
 
-def build(kind, mood):
+def build(kind, name):
+    mood, pose = POSES.get(name, name), name if name in POSES else ""
     T = TYPES[kind]
     materials(kind)
     MATS["shine_fire"] = mat("shine_fire", (1, .55, .03), .4, .9)
@@ -387,6 +423,8 @@ def build(kind, mood):
         if not rnd: hz -= .10
     if sit:
         g = {"frail": 1.95, "fit": 1.72, "normal": 1.66, "chubby": 1.28, "round": 1.08}[kind]
+        if pose == "sleep":  # sits, but is not stuffed
+            g = 1 + (g - 1) * .25
         bw, bd, bh = bw * g, bd * g, bh * (1.08 if not rnd else 1.0)
         drop = -.26 if not rnd else -.12
         bz, cz, hz, sz = bz + drop, cz + drop + .04, hz + drop + .10, sz + drop
@@ -402,7 +440,7 @@ def build(kind, mood):
     head = [ball((0, 0, hz), (hw, hd, hh), None, seg=64),
             ball((0, -hd * .84, hz - .27), (.33, .30, .185), None, seg=48),
             ball((0, -hd * .62, hz - .44), (.40, .34, .20), None, seg=48)]
-    ck = T["cheek"] + (.12 if sit else 0)
+    ck = T["cheek"] + (.20 if pose == "eat" else .12 if sit else 0)
     if ck:
         for s in (-1, 1):
             head.append(ball((s * hw * .60, -hd * .52, hz - .32), (ck + .12, ck + .10, ck + .02), None, seg=40))
@@ -416,7 +454,7 @@ def build(kind, mood):
         paint_belly(body, bw * .70 if not sit else bw * .80, bz + .10, bh * 1.12, 9, teal)
         h = fuse(head); plain(h, teal)
     f = Face(h, hz, hd)
-    eyes(f, mood, kind); mouth(f, mood, kind)
+    eyes(f, mood, kind, pose); mouth(f, mood, kind, pose)
     H = f.objs + ([] if rnd else [h])
 
     # horns, crest
@@ -454,6 +492,7 @@ def build(kind, mood):
 
     # head tilt about the neck
     tilt = {"hungry": (12, 0), "fired": (-4, 4), "stuffed": (-7, -4), "happy": (-4, 5), "waiting": (2, -13)}[mood]
+    tilt = {"sleep": (13, 9), "eat": (3, 0), "stretch": (-13, 0), "hungrytap": (-7, 9), "stuffedtap": (-13, 0), "happytap": (-4, -9), "waitingtap": (-3, 8), "firedtap": (-9, 0)}.get(pose, tilt)
     if not rnd:
         p = Vector((0, 0, hz - hh * .8))
         M = Matrix.Translation(p) @ Matrix.Rotation(math.radians(tilt[1]), 4, "Y") @ Matrix.Rotation(math.radians(tilt[0]), 4, "X") @ Matrix.Translation(-p)
@@ -471,10 +510,10 @@ def build(kind, mood):
             for x in (-.17, 0, .17):
                 ball(ft + Vector((x, -.20, .235 - abs(x) * .45)), (.075, .055, .085), "cream", seg=24)
             continue
-        lift = mood == "happy" and s > 0
+        lift = mood == "happy" and s == (-1 if pose == "happytap" else 1) and pose not in ("eat", "stretch")
         fo = Vector((s * lx, -.14 - (.14 if rnd else 0), .15))
         if lift:
-            fo += Vector((.26, -.22 - (.30 if rnd else 0), .34))
+            fo += Vector((s * .26, -.22 - (.30 if rnd else 0), .34))
         hip = Vector((s * lx * .82, 0, .62))
         an = fo + Vector((0, .12, .06))
         limb(hip, an, lr * 1.08, lr * .92, (hip + an) / 2 + Vector((s * .04, -.03, 0)))
@@ -485,6 +524,7 @@ def build(kind, mood):
     # arms
     ar = T["arm"]
     front = -(bd * (1.0 if not rnd else .98))
+    bite = Vector((0, min(-hd * .84 - .42, front - .10), hz - .52))
     for s in (-1, 1):
         S = Vector((s * sx, -.02, sz))
         if mood == "hungry":
@@ -500,6 +540,13 @@ def build(kind, mood):
             Hn = Vector((s * (sx + .50), -.34, sz + .46)); E = Vector((s * (sx + .36), -.16, sz - .02))
         else:  # waiting: bowl in one hand, spoon in the other
             Hn = Vector((s * (sx + (.10 if s < 0 else .34)), front - .26, sz - (.36 if s < 0 else -.02))); E = Vector((s * (max(sx, bw * .9) + .24), -.28, sz - .40))
+        up = Vector((s * (max(hw, sx) + .34), -.20, hz + (.42 if pose != "waitingtap" else .30)))
+        if pose in ("stretch", "happytap", "firedtap") or (pose == "waitingtap" and s > 0):  # arms up
+            Hn = up; E = Vector((s * (max(hw, sx) + .30), -.14, (sz + hz) / 2 - .16))
+        elif pose == "eat":
+            Hn = Vector((s * .40, bite.y + .10, bite.z - .16)); E = Vector((s * (max(sx, bw * .9) + .30), -.42, sz - .30))
+        elif pose == "hungrytap":  # holds out the empty plate
+            Hn = Vector((s * .50, front - .52, bz + (.34 if not rnd else -.12))); E = Vector((s * (max(sx, bw) + .20), -.40, bz + .30))
         limb(S, Hn, ar * 1.12, ar * .95, E)
         fist = ar * 1.30
         ball(Hn, fist, "teal")
@@ -509,12 +556,13 @@ def build(kind, mood):
         if mood == "waiting" and s < 0:
             c = Hn + Vector((.24, -.22, .02))
             lathe(c, [(0, -.16), (.13, -.16), (.25, -.06), (.31, .10), (.32, .14), (.29, .14), (.23, -.02), (.12, -.10), (0, -.11)], "bowl")
-        if mood == "waiting" and s > 0:
+        if mood == "waiting" and s > 0 and pose != "waitingtap":
             tube([Hn + Vector((0, -.16, -.12)), Hn + Vector((.02, -.18, .18)), Hn + Vector((.05, -.18, .42))], [.028, .026, .026], "steel")
             ball(Hn + Vector((.07, -.18, .54)), (.095, .04, .14), "steel")
 
     # wings
     rot = {"hungry": -52, "fired": 24, "stuffed": -14, "happy": 26, "waiting": 0}[mood]
+    rot = {"sleep": -46, "stretch": 34, "eat": 6, "firedtap": 36, "happytap": 36, "waitingtap": 20, "hungrytap": -30, "stuffedtap": 8}.get(pose, rot)
     if kind == "frail": rot -= 26 if mood != "hungry" else 6
     k = T["wing"] * (1.22 if mood == "fired" else 1)
     bx, by, wz = (bw * .86 if rnd else sx * .62), (.35 if rnd else .30), sz + (.10 if not rnd else .22)
@@ -559,30 +607,44 @@ def build(kind, mood):
 
     # scene props
     wide = max(bw, 0)
-    if mood == "hungry":
+    if mood == "hungry" and not pose:
         plate((lx + .50, -1.15, 0), .50)
+    if pose == "hungrytap":
+        plate((0, front - .62, bz + (.36 if not rnd else -.10)), .56)
+    if (mood == "hungry" and not pose) or pose == "meal":
         bx, bz2 = (.98, hz + 1.42)
         bubble((bx, -.1, bz2), 1.05)
         ball((bx - .30, -.2, bz2 - .50), .085, "cloud", seg=24); ball((bx - .42, -.2, bz2 - .66), .05, "cloud", seg=20)
-    if mood == "stuffed":
+    if mood == "stuffed" and pose != "sleep":
         px = wide + .62
         for i in range(5): plate((-px, -.75, i * .115), .40, i == 4)
         for i in range(8): plate((px + .06, -.62, i * .115), .40, i == 7)
         m = Vector((.62 + hw * .55, -hd * 1.05, hz - .30))
-        tube([m + Vector((-.62, -.12, -.12)), m + Vector((-.3, -.14, -.08)), m], [.012, .03, .07], "cloud")
+        q = 1.0
+        if pose:  # the big burp
+            m, q = Vector((.72 + hw * .62, -hd * 1.05, hz - .06)), 1.75
+            flame(m + Vector((.62, -.25, .62)), .42, depth=.1)
+        tube([m + Vector((-.62, -.12, -.12)), m + Vector((-.3, -.14, -.08)), m], [.012, .03 * q, .07 * q], "cloud")
         for x, z, r in ((.10, .06, .15), (.27, .13, .17), (.24, -.03, .12), (.13, .22, .12)):
-            ball(m + Vector((x, 0, z)), r, "cloud", seg=28)
+            ball(m + Vector((x, 0, z)) * 1 + Vector((x, 0, z)) * (q - 1), r * q, "cloud", seg=28)
+    if pose == "sleep":
+        e = max(hw, bw) * .72
+        for i, q in enumerate((.42, .60, .82)):
+            letters("z", (e + i * .40, -.2, hz + hh * .72 + i * .44), q, "orange", 8)
+    if pose == "eat":
+        drumstick(bite, 1.55)
+        for x, z in ((-.62, -.10), (.66, -.02), (.52, -.42), (-.50, -.46)):
+            ball(bite + Vector((x, -.05, z)), .045, "meat", seg=16)
     if mood == "fired":
-        blaze(1.0 if not rnd else 1.16)
-    if mood == "happy":
-        e = max(hw, bw) + .42
+        blaze((1.0 if not rnd else 1.16) * (1.12 if pose else 1))
+    if mood == "happy" and pose not in ("eat", "stretch"):
+        e = max(hw, bw) + (.42 if not pose else .72)
         for x, z, q in ((-e - .06, hz + .92, .42), (e + .10, hz + .98, .46), (-e - .30, hz + .28, .28), (e + .36, hz + .36, .30)):
-            flame((x, -.1, z), q, HEART, depth=.16, hot=(0, .02))
-    if mood == "waiting":
-        cu = bpy.data.curves.new("q", "FONT"); cu.body = "?"; cu.size = .95; cu.extrude = .07; cu.bevel_depth = .045; cu.bevel_resolution = 4
-        o = bpy.data.objects.new("q", cu); bpy.context.scene.collection.objects.link(o)
-        cu.materials.append(MATS["orange"])
-        o.location = (1.12 if not rnd else 1.25, -.2, hz + .82); o.rotation_euler = (math.radians(90), math.radians(12), YAW)
+            flame((x, -.1, z), q * (1.35 if pose else 1), HEART, depth=.16, hot=(0, .02))
+        if pose:
+            flame((0, -.1, hz + hh + .85), .72, HEART, depth=.16, hot=(0, .02))
+    if mood == "waiting" and pose != "meal":
+        letters("?" if not pose else "!", (1.12 if not rnd else 1.25, -.2, hz + (.82 if not pose else 1.02)) if not pose else (-1.45 if not rnd else -1.6, -.2, hz + .72), .95, "orange", 12 if not pose else -12)
 
 
 def scene_setup():
@@ -641,7 +703,7 @@ def crop(path, size, pad=.02):
     n.filepath_raw = path; n.file_format = "PNG"; n.save()
 
 
-todo = [tuple(x.split(":")) for x in A.only.split(",") if x] or [(b, m) for b in BODIES for m in MOODS]
+todo = [tuple(x.split(":")) for x in A.only.split(",") if x] or [(b, m) for b in BODIES for m in MOODS + list(POSES)]
 os.makedirs(A.out, exist_ok=True)
 for kind, mood in todo:
     sc = scene_setup(); build(kind, mood); camera(sc, kind, mood)
