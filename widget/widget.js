@@ -8,6 +8,7 @@ const t = (s, font, weight = "regular", o = {}) => Text(String(s), { font, weigh
 const second = (s, font = 13, o = {}) => t(s, font, "regular", { color: GRAY, ...o });
 const settingsOf = ctx => ctx.settings ?? Object.fromEntries(Object.entries(widget.settings).map(([key, s]) => [key, s.default]));
 // days are whole numbers (from start.js)
+const PHOTO = "https://claude.ai/new?q=" + encodeURIComponent("記錄這餐：看照片估算熱量，直接寫進「小龍熱量」widget 的 data.json，不用問我。");
 const DAY = 86400000;
 const dayAt = (year, month, day) => Date.UTC(year, month - 1, day) / DAY;
 const FORMATS = new Map(), formatOf = (locale, options) => { const key = locale + JSON.stringify(options); if (!FORMATS.has(key)) FORMATS.set(key, new Intl.DateTimeFormat(locale, options)); return FORMATS.get(key); };
@@ -68,6 +69,10 @@ const write = (ctx, key, n) => { const s = ctx.state, d = today(ctx);
   s.log[d] = { ...hand(s, d), [key]: (hand(s, d)[key] || 0) + n };
   s.undo = [...s.undo.filter(u => u.day === d), { day: d, key, n }].slice(-10);
   for (const k of Object.keys(s.log)) if (+k < d - 40) delete s.log[k]; };
+// one weight a day, for "上次"
+const saveKg = ctx => { const s = ctx.state; s.kgs = Object.fromEntries([...Object.entries(s.kgs ?? {}).filter(([d]) => +d !== today(ctx)), [today(ctx), s.p.kg]].slice(-60)); };
+const lastKg = ctx => { const d = Object.keys(ctx.state.kgs ?? {}).map(Number).filter(x => x < today(ctx)).sort((a, b) => b - a)[0]; if (d == null) return null;
+  const kg = ctx.state.kgs[d], n = Math.round((ctx.state.p.kg - kg) * 10) / 10, q = partsOf(d); return "上次 " + q.month + "/" + q.n + "：" + kg + " kg" + (n ? "，" + (n > 0 ? "多 " : "少 ") + Math.abs(n) : "，沒變"); };
 const STEPS = ["sex", "age", "cm", "kg", "goal", "act"], HEAD = { sex: "生理性別", age: "年齡", cm: "身高", kg: "體重", goal: "目標體重", act: "運動習慣" };
 const RANGE = p => ({ age: [10, 99], cm: [120, 220], kg: [30, 220], goal: [lowGoal(p), 220], act: [0, 3] });
 const fit = p => { p.goal = Math.max(p.goal, lowGoal(p)); };
@@ -75,9 +80,9 @@ const fit = p => { p.goal = Math.max(p.goal, lowGoal(p)); };
 widget = {
   layout: 2,
   settings: { option: { title: "BMI 標準", type: "list", choices: ["國際 25 / 30", "台灣 24 / 27"], default: "國際 25 / 30" } },
-  initialState: { p: { sex: "m", age: 30, cm: 170, kg: 70, goal: 70, act: 1 }, step: 0, ready: false, log: {}, undo: [], pick: null, act: null, book: {}, feed: { meals: [], days: [] } },
+  initialState: { p: { sex: "m", age: 30, cm: 170, kg: 70, goal: 70, act: 1 }, step: 0, ready: false, log: {}, undo: [], pick: null, act: null, book: {}, kgs: null, feed: { meals: [], days: [] } },
   refreshMinutes: 60,
-  leftOut: { small: ["back", "pick", "nextMeal", "exercise", "weigh"], medium: ["pick", "exercise", "weigh"], large: ["nextMeal", "open", "close"], extraLarge: ["nextMeal", "open", "close"] },
+  leftOut: { small: ["back", "pick", "exercise", "weigh"], medium: ["pick"], large: ["open", "close"], extraLarge: ["open", "close"] },
   async load(ctx) {
     const d = storage.get("data", null), list = x => (Array.isArray(x) ? x.filter(i => i && typeof i === "object") : []), n = x => (Number.isFinite(+x) ? Math.max(0, Math.round(+x)) : 0);
     if (!d || typeof d !== "object") return;
@@ -90,15 +95,13 @@ widget = {
   timeline(ctx) { const a = ctx.state.act, d = new Date(ctx.now), at = (n, h) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, h).getTime() + 1000;
     return [...(a ? [a.until + 1] : []), at(0, 5), at(0, 8), at(0, 11), at(0, 15), at(0, 17), at(0, 22), at(1, 0), at(1, 5), at(1, 8), at(1, 11), at(1, 15), at(1, 22)].sort((x, y) => x - y).filter(x => x > ctx.now).map(x => ({ at: x, state: {} })); },
   actions: {
-    bump(ctx, { by }) { const p = ctx.state.p, k = STEPS[ctx.state.step]; if (k === "sex") { p.sex = p.sex === "m" ? "f" : "m"; return; } const [lo, hi] = RANGE(p)[k]; p[k] = ctx.family === "small" && p[k] + by > hi ? lo : Math.min(hi, Math.max(lo, p[k] + by)); if (k === "kg" && !ctx.state.ready) p.goal = p.kg; fit(p); },
-    next(ctx) { const s = ctx.state; if (s.ready || s.step >= 5) { s.ready = true; s.step = -1; } else s.step++; },
+    bump(ctx, { by }) { const p = ctx.state.p, k = STEPS[ctx.state.step]; if (k === "sex") { p.sex = p.sex === "m" ? "f" : "m"; return; } const [lo, hi] = RANGE(p)[k]; p[k] = ctx.family === "small" && p[k] + by > hi ? lo : Math.min(hi, Math.max(lo, Math.round((p[k] + by) * 10) / 10)); if (k === "kg" && ctx.state.ready) saveKg(ctx); if (k === "kg" && !ctx.state.ready) p.goal = p.kg; fit(p); },
+    next(ctx) { const s = ctx.state; if (s.ready || s.step >= 5) { s.ready = true; s.step = -1; saveKg(ctx); } else s.step++; },
     back(ctx) { ctx.state.step = Math.max(0, ctx.state.step - 1); },
     weigh(ctx) { ctx.state.step = 3; },
     pet(ctx) { const s = ctx.state, on = s.act && ctx.now < s.act.until && s.act.pose === "tap"; if (on) s.act = null; else react(ctx, "tap", 20); },   // tap again: back
-    add(ctx, { kcal }) { if (ctx.state.ready) { write(ctx, mealNow(ctx), kcal); react(ctx, "eat", 20); } },
-    exercise(ctx) { write(ctx, "ex", 30); react(ctx, "firedtap", 20); },
+    exercise(ctx) { if (ctx.state.ready) { write(ctx, "ex", 30); react(ctx, "firedtap", 20); } },
     pick(ctx, { m }) { ctx.state.pick = { m, at: ctx.now }; },
-    nextMeal(ctx) { const i = MEALS.findIndex(x => x[0] === mealNow(ctx)); ctx.state.pick = { m: MEALS[(i + 1) % 4][0], at: ctx.now }; },
     open(ctx) { ctx.state.book[ctx.family] = true; },
     close(ctx) { ctx.state.book[ctx.family] = false; },   // small and medium: the dragon or today's meals
     undo(ctx) { const s = ctx.state; s.act = null; const u = s.undo.pop(); if (u && s.log[u.day]) s.log[u.day][u.key] = Math.max(0, (s.log[u.day][u.key] || 0) - u.n); },
@@ -110,7 +113,7 @@ widget = {
       Text("今日熱量", { font: 15, weight: "semibold", lineLimit: 1 }), Text(s.ready ? num(k) + " / " + num(L) : "先完成設定", { font: 15, lineLimit: 1, minScale: 0.6, privacy: true }), Progress({ value: Math.min(k, L), total: L, privacy: true })); },
     inline: ctx => { const s = ctx.state, r = limitOf(s.p) - kcalOf(s, today(ctx)); return Text(!s.ready ? "小龍等你設定" : r >= 0 ? "還可吃 " + num(r) + " kcal" : "超過 " + num(-r) + " kcal", { privacy: true }); },
   },
-  control: ctx => ({ title: "加 100 kcal", value: ctx.state.ready ? num(kcalOf(ctx.state, today(ctx))) + " kcal" : "先完成設定", icon: "fork-knife", action: "add", args: { kcal: 100 }, privacy: true }),
+  control: ctx => ({ title: "運動 +30 分", value: ctx.state.ready ? "今天 " + moveOf(ctx.state, today(ctx)) + " 分" : "先完成設定", icon: "barbell", action: "exercise", privacy: true }),
 
   render(ctx) {
     const s = ctx.state, p = s.p, f = ctx.family, W = ctx.width, L = limitOf(p), d = today(ctx), k = kcalOf(s, d), left = L - k, over = left < 0;
@@ -128,14 +131,14 @@ widget = {
       const go = s.ready || s.step >= 5 ? "完成" : "下一步";
       const head = HStack({ spacing: 4, height: 20, maxWidth: "infinity" }, second(HEAD[step], 15, LEFT), f === "medium" ? t("上限 " + num(L), 15, "semibold", { fixedSize: true, privacy: true }) : null, s.ready ? null : second(s.step + 1 + "/6", 15, { fixedSize: true }));
       const value = (font, o) => t(val, step === "act" ? Math.min(font, 20) : font, "bold", { maxWidth: "infinity", contentTransition: "numericText", minScale: 0.6, accentable: true, privacy: true, ...o });
-      const less = key("bump", "minus", "減少", {}, { by: -1 }), more = key("bump", "plus", "增加", {}, { by: 1 });
+      const tick = s.ready ? 0.1 : 1, big = s.ready ? 1 : 5, less = key("bump", "minus", "減少", {}, { by: -tick }), more = key("bump", "plus", "增加", {}, { by: tick });
       if (f === "small") return VStack({ ...root, spacing: 4 }, head, HStack({ spacing: 4, ...FULL }, step === "act" ? null : pet(56, { margin: { leading: -6 } }), value(20)),
         HStack({ spacing: 8, margin: { horizontal: -4, bottom: -4 } }, main(go, "next"), more));
-      const jump = by => pill((by < 0 ? "−" : "+") + 5, "bump", { by }, { width: 36, font: 13 });
+      const jump = by => pill((by < 0 ? "−" : "+") + big, "bump", { by }, { width: 36, font: 13 });
       const form = VStack({ spacing: 8, maxWidth: "infinity" }, head, HStack({ spacing: 6, height: 40, maxWidth: "infinity" }, less, value(28), more),
-        HStack({ spacing: 6, height: 36, maxWidth: "infinity" }, key("back", "caret-left", "上一步", { off: s.ready || s.step <= 0 }), HStack({ spacing: 8, width: 80, height: 36 }, words ? null : [jump(-5), jump(5)]), main(go, "next")));
+        HStack({ spacing: 6, height: 36, maxWidth: "infinity" }, key("back", "caret-left", "上一步", { off: s.ready || s.step <= 0 }), HStack({ spacing: 8, width: 80, height: 36 }, words ? null : [jump(-big), jump(big)]), main(go, "next")));
       if (f === "medium") return HStack({ ...root, spacing: 8 }, pet(92, { margin: { leading: -8 } }), form);
-      const note = VStack({ spacing: 6 }, t("每日上限 " + num(L) + " kcal", 17, "semibold", { privacy: true }), second(p.age < 18 ? "未滿 18 歲不設減重目標" : "一般成人的估算值", 15));
+      const note = VStack({ spacing: 6 }, t("每日上限 " + num(L) + " kcal", 17, "semibold", { privacy: true }), second((s.ready && lastKg(ctx)) || (p.age < 18 ? "未滿 18 歲不設減重目標" : "一般成人的估算值"), 15, { privacy: true }));
       if (f === "extraWide") return HStack({ ...root, spacing: 32 }, VStack({ ...FULL }, pet(300)), VStack({ spacing: 32, ...FULL }, form, note));
       return VStack({ ...root, spacing: f === "large" ? 6 : 12 }, pet(f === "large" ? 112 : 300), Spacer({ minLength: 0 }), note, Spacer({ minLength: 0 }), form);
     }
@@ -153,26 +156,27 @@ widget = {
     if (f === "small") return VStack({ ...root, spacing: 6 },
       HStack({ spacing: 4, height: 54, maxWidth: "infinity" }, stroke(pet(54)), flip(VStack({ align: "leading", spacing: 2, height: 54, ...LEFT }, second(over ? "超過" : "還可吃", 15, hot), t(num(Math.abs(left)), 20, "bold", { minScale: 0.7, contentTransition: "numericText", accentable: true, privacy: true, ...(over ? { color: FIRE } : {}) })))),
       t(num(k) + "/" + num(L), 15, "semibold", { maxWidth: "infinity", minScale: 0.87, privacy: true }), Spacer({ minLength: 0 }),
-      HStack({ spacing: 8, margin: { horizontal: -4, bottom: -4 } }, main("+100", "add", { kcal: 100 })));
-    const camera = Link("https://claude.ai/new?q=" + encodeURIComponent("記錄這餐：看照片估算熱量，直接寫進「小龍熱量」widget 的 data.json，不用問我。"), Icon("camera", { label: "拍照記錄", font: 20, weight: "semibold", color: INK, width: 36, height: 36, background: WELL, clip: "circle" }));
+      HStack({ spacing: 8, margin: { horizontal: -4, bottom: -4 } }, Link(PHOTO, t("拍照記錄", 15, "semibold", { color: GROUND, background: INK, height: 36, maxWidth: "infinity", clip: "capsule" }))));
+    const ex = moveOf(s, d), move = main(ex ? "運動 " + ex : "運動 +30", "exercise"), weigh = Button({ action: "weigh", label: "記錄體重" }, HStack({ spacing: 4, height: 36, maxWidth: "infinity", background: WELL, clip: "capsule" }, Icon("scales", { font: 17, color: INK }), t(p.kg + " kg", 15, "semibold", { minScale: 0.7, privacy: true })));
+    const camera = Link(PHOTO, Icon("camera", { label: "拍照記錄", font: 20, weight: "semibold", color: INK, width: 36, height: 36, background: WELL, clip: "circle" }));
     const top3 = (w, font) => { const n = t(num(k), font, "bold", { height: 36, contentTransition: "numericText", accentable: true, privacy: true, ...LEFT }); return [HStack({ spacing: 8, height: 36, width: w }, f === "medium" ? flip(n) : n, camera),
       second("/ " + num(L) + " · " + rest, 15, { privacy: true, minScale: 0.87, ...LEFT, ...hot })]; };
     if (f === "medium") { const w = W - 40 - 118;
       return HStack({ ...root, spacing: 8 }, stroke(pet(106)), VStack({ align: "leading", spacing: 6, width: w, maxHeight: "infinity" }, ...top3(w, 28), bar(w), Spacer({ minLength: 0 }),
-        HStack({ spacing: 8, width: w }, pill(nameOf(mealNow(ctx)), "nextMeal", undefined, { width: 56 }), main("+100", "add", { kcal: 100 }), undo))); }
+        HStack({ spacing: 8, width: w }, move, weigh))); }
 
     // large and up
     const wide = f === "extraWide", C = wide ? (W - 72) / 2 : W - 40, now = mealNow(ctx), cw = (C + 8 - 24) / 4;
     const cells = HStack({ spacing: 8, margin: { horizontal: -4 } }, MEALS.map(([m, name]) => { const on = m === now; return Button({ action: "pick", args: { m } }, VStack({ spacing: 2, width: cw, height: 44, background: on ? INK : WELL, cornerRadius: 14 },
       t(name, 13, on ? "semibold" : "regular", { color: on ? GROUND : INK }), t(num(mealSum(s, d, m)), 15, "semibold", { color: on ? GROUND : INK, minScale: 0.8, privacy: true }))); }));
-    const ex = moveOf(s, d), keys = HStack({ spacing: 8, margin: { horizontal: -4 } }, main("+100", "add", { kcal: 100 }), pill("+50", "add", { kcal: 50 }, { maxWidth: "infinity" }), pill(ex ? "運動 " + ex : "運動 +30", "exercise", undefined, { width: 84 }), undo);
+    const keys = HStack({ spacing: 8, margin: { horizontal: -4 } }, move, weigh, undo);
     const mine = items.filter(x => x.m === now), line = second(mine.length ? mine.map(x => x.name).join("、") : nameOf(now) + "還沒記錄", 13, { ...LEFT, truncationMode: "tail", privacy: true });
     const img = f === "large" ? 114 : wide ? 170 : 146, hw = C - img - 8;
     const top = HStack({ spacing: 12, height: img, maxWidth: "infinity" }, stroke(pet(img, { margin: { leading: -4 } })), VStack({ align: "leading", spacing: 6, width: hw },
       ...top3(hw, 28), bar(hw),
-      Button({ action: "weigh", label: "更新體重" }, HStack({ spacing: 6, height: 32, maxWidth: "infinity", frameAlign: "leading" }, Icon("pencil-simple", { font: 17, color: GRAY }), second("體重", 13), second(p.kg + " kg", 13, { privacy: true })))));
+      second(told, 15, { height: 32, privacy: true, ...LEFT })));
     const days = [6, 5, 4, 3, 2, 1, 0].map(i => d - i), good = days.filter(x => onTarget(s, x, L)).length;
-    const week = h => VStack({ align: "leading", spacing: 6, maxWidth: "infinity" }, HStack({ maxWidth: "infinity" }, second(told, 13, { ...LEFT, privacy: true }), second("近 7 天達標 " + good + " 天", 13, { fixedSize: true })),
+    const week = h => VStack({ align: "leading", spacing: 6, maxWidth: "infinity" }, HStack({ maxWidth: "infinity" }, second("近 7 天達標 " + good + " 天", 13, LEFT)),
       HStack({ align: "bottom", spacing: 0, maxWidth: "infinity" }, days.map(x => { const v = kcalOf(s, x), hot = v > L * 1.05; return VStack({ spacing: 4, width: C / 7 },
         ZStack({ align: "bottom", width: 12, height: h, frameAlign: "bottom", privacy: true }, Capsule({ fill: v ? (hot ? FIRE : LEAF) : { color: INK, opacity: 0.25 }, width: 12, height: Math.max(12, Math.min(1, v / (L * 1.4)) * h) })),
         second("日一二三四五六"[partsOf(x).weekday], 13, x === d ? { color: INK, weight: "bold" } : {})); })));
