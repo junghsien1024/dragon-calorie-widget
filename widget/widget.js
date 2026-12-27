@@ -3,7 +3,7 @@ const IMAGES = "https://raw.githubusercontent.com/junghsien1024/dragon-calorie-w
 const PET = "dragon";
 const FULL = { maxWidth: "infinity", maxHeight: "infinity" }, LEFT = { maxWidth: "infinity", frameAlign: "leading" };
 const P = (light, dark) => ({ light, dark });
-const GROUND = P("#E4F3EC", "#12352B"), INK = P("#0F3A2E", "#E6F5EE"), GRAY = P("#0F3A2EB3", "#E6F5EEB3"), LEAF = P("#1E7A5C", "#5FD0A5"), FIRE = P("#B4500B", "#FF9A3D"), RED = P("#B3202A", "#FF8A8A"),   // food is LEAF, exercise FIRE, over the limit RED
+const GROUND = P("#E4F3EC", "#12352B"), INK = P("#0F3A2E", "#E6F5EE"), GRAY = P("#0F3A2EB3", "#E6F5EEB3"), LEAF = P("#1E7A5C", "#5FD0A5"), FIRE = P("#855300", "#FFC247"), SUN = P("#F2A31B", "#FFC247"), RED = P("#B3202A", "#FF8A8A"),   // food is LEAF, exercise SUN (FIRE for its words), over the limit RED
    WELL = P("#CFE6DB", "#1E4A3D");
 const t = (s, font, weight = "regular", o = {}) => Text(String(s), { font, weight, color: INK, lineLimit: 1, ...o });
 const second = (s, font = 13, o = {}) => t(s, font, "regular", { color: GRAY, ...o });
@@ -177,7 +177,7 @@ widget = {
       HStack({ spacing: 4, height: 54, maxWidth: "infinity" }, stroke(pet(54)), flip(VStack({ align: "leading", spacing: 2, height: 54, ...LEFT }, second(over ? "超過" : "還可吃", 15, hot), t(num(Math.abs(left)), 20, "bold", { minScale: 0.7, contentTransition: "numericText", accentable: true, privacy: true, ...(over ? { color: RED } : {}) })))),
       t(num(k) + "/" + num(L), 15, "semibold", { maxWidth: "infinity", minScale: 0.87, privacy: true }), Spacer({ minLength: 0 }),
       HStack({ spacing: 8, margin: { horizontal: -4, bottom: -4 } }, Link(PHOTO, t("拍照記錄", 15, "semibold", { color: GROUND, background: INK, height: 36, maxWidth: "infinity", clip: "capsule" }))));
-    const move = main(f === "medium" && burn ? "消耗 " + num(burn) : "運動 +30", "exercise", undefined, { background: FIRE, ...(f === "medium" && burn ? { font: 13 } : {}) }), weigh = Button({ action: "weigh", label: "記錄體重" }, HStack({ spacing: 4, height: 36, maxWidth: "infinity", background: WELL, clip: "capsule" }, t(f === "medium" ? p.kg + " kg" : p.kg + " → " + p.goal + " kg", 15, "semibold", { minScale: 0.7, privacy: true })));
+    const move = main(f === "medium" && burn ? "消耗 " + num(burn) : "運動 +30", "exercise", undefined, { background: SUN, color: "#2B1D00", ...(f === "medium" && burn ? { font: 13 } : {}) }), weigh = Button({ action: "weigh", label: "記錄體重" }, HStack({ spacing: 4, height: 36, maxWidth: "infinity", background: WELL, clip: "capsule" }, t(f === "medium" ? p.kg + " kg" : p.kg + " → " + p.goal + " kg", 15, "semibold", { minScale: 0.7, privacy: true })));
     const camera = Link(PHOTO, Icon("camera", { label: "拍照記錄", font: 20, weight: "semibold", color: INK, width: 36, height: 36, background: WELL, clip: "circle" }));
     const top3 = (w, font) => { const n = t(num(k), font, "bold", { height: 36, contentTransition: "numericText", accentable: true, privacy: true, ...LEFT }); return [HStack({ spacing: 8, height: 36, width: w }, f === "medium" ? flip(n) : n, camera),
       second("/ " + num(L) + " · " + rest, 15, { privacy: true, minScale: 0.87, ...LEFT, ...hot })]; };
@@ -198,7 +198,7 @@ widget = {
     const days = [6, 5, 4, 3, 2, 1, 0].map(i => d - i), good = days.filter(x => onTarget(s, x, L)).length;
     const week = h => VStack({ align: "leading", spacing: 6, maxWidth: "infinity" }, HStack({ spacing: 8, maxWidth: "infinity" }, second("近 7 天達標 " + good + " 天", 13, LEFT), t("食物", 13, "semibold", { color: LEAF, fixedSize: true }), t("運動", 13, "semibold", { color: FIRE, fixedSize: true })),
       HStack({ align: "bottom", spacing: 0, maxWidth: "infinity" }, days.map(x => { const v = kcalOf(s, x), hot = v > L * 1.05; return VStack({ spacing: 4, width: C / 7 },
-        HStack({ align: "bottom", spacing: 2, height: h, frameAlign: "bottom", privacy: true }, Capsule({ fill: v ? (hot ? RED : LEAF) : { color: INK, opacity: 0.25 }, width: 12, height: Math.max(12, Math.min(1, v / (L * 1.4)) * h) }), burnOf(s, x) ? Capsule({ fill: FIRE, width: 6, height: Math.max(8, Math.min(1, burnOf(s, x) / 600) * h) }) : null),
+        HStack({ align: "bottom", spacing: 2, height: h, frameAlign: "bottom", privacy: true }, Capsule({ fill: v ? (hot ? RED : LEAF) : { color: INK, opacity: 0.25 }, width: 12, height: Math.max(12, Math.min(1, v / (L * 1.4)) * h) }), burnOf(s, x) ? Capsule({ fill: SUN, width: 6, height: Math.max(8, Math.min(1, burnOf(s, x) / 600) * h) }) : null),
         second("日一二三四五六"[partsOf(x).weekday], 13, x === d ? { color: INK, weight: "bold" } : {})); })));
     const col = [top, cells, line, keys];
     if (f === "large") return VStack({ ...root, spacing: 8 }, ...col, Spacer({ minLength: 0 }), week(26));
