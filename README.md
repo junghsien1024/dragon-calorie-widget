@@ -34,7 +34,7 @@
 記錄到我的 widget「小龍熱量」（<你的 widget 連結>）的 data.json：
 - meals 只放今天的餐點：{"day":"YYYY-MM-DD","meal":"breakfast|lunch|dinner|snack","name":"雞腿便當","kcal":780}
 - 今天以前的 meals 先加總到 days：{"day":"YYYY-MM-DD","kcal":1840,"exerciseMin":45}，再從 meals 移除。days 只留最近 30 天。
-- 我說有運動時，加到 days 裡今天的 exerciseMin。
+- 我說有運動時，加到 days 裡今天的 exerciseMin，並把「分鐘 ×（MET − 1）」加到 exerciseMetMin；如果我給了消耗的 kcal，改加到 exerciseKcal。
 - 更新 "at" 為現在的 UTC 時間。只改 data.json，不要動其他檔案。
 記錄完只回一行：食物、熱量、今天總數。我說份量不對時，再修正那一筆。
 ```
