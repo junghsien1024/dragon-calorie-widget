@@ -1,26 +1,29 @@
-"""Parametric chibi dragon. 5 body types x 5 moods.
+"""Pet engine: 5 body types x 14 poses of any chibi pet. The pet itself (colours, ears, tail, wings) is a small file.
 
-Run:  Blender -b -P dragon.py -- --only normal:hungry,round:happy --size 600 --samples 64 --out DIR
+Run:  Blender -b -P petkit.py -- --pet pets/shiba.py --only normal:hungry,round:happy --size 300 --samples 16 --out DIR
+Without --only it renders all 70 images: <pet>_<body>_<pose>.png
 """
 import argparse, math, os, sys
+from types import SimpleNamespace
 import bpy, bmesh
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 BODIES = ["frail", "fit", "normal", "chubby", "round"]
 MOODS = ["hungry", "fired", "stuffed", "happy", "waiting"]
-# more poses, each built on one of the moods: <mood>tap is the answer to a tap on the dragon
+# more poses, each built on one of the moods: <mood>tap is the answer to a tap on the pet
 POSES = {"hungrytap": "hungry", "firedtap": "fired", "stuffedtap": "stuffed", "happytap": "happy", "waitingtap": "waiting",
          "eat": "happy", "sleep": "stuffed", "stretch": "happy", "meal": "waiting"}
 
 ap = argparse.ArgumentParser()
+ap.add_argument("--pet", required=True, help="the pet file, see pets/dragon.py")
 ap.add_argument("--only", default="")
 ap.add_argument("--size", type=int, default=600)
 ap.add_argument("--samples", type=int, default=64)
 ap.add_argument("--out", default="renders")
 A = ap.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
 
-YAW = math.radians(-14)  # the camera stands a little to the dragon's right
+YAW = math.radians(-14)  # the camera stands a little to the pet's right
 
 # belly / chest: (width, depth, height, centre z). hz: head centre. sh: shoulder (x, z). lx: leg x
 TYPES = {
@@ -62,21 +65,22 @@ def mat(name, color, rough=.42, emit=0.0, vcol=False, alpha=1.0):
     return m
 
 
-TEAL, CREAM = (.034, .296, .191), (.84, .68, .45)
-
 
 def materials(kind):
     MATS.clear()
-    t = (.085, .27, .215) if kind == "frail" else TEAL
-    mat("teal", t); mat("skin", t, vcol=True); mat("cream", CREAM, .38)
-    mat("orange", (.87, .19, .012), .4); mat("brown", (.045, .022, .016), .45)
-    mat("white", (.93, .93, .93), .25); mat("iris", (.80, .27, .008), .2)
+    c = PET["COLORS"]
+    t = c.get("frail", c["base"]) if kind == "frail" else c["base"]
+    mat("base", t); mat("skin", t, vcol=True); mat("light", c["light"], .38)
+    mat("feet", c.get("feet", t)); mat("toes", c.get("toes", c["light"]), .38); mat("lid", c.get("lid", t))
+    mat("accent", c["accent"], .4); mat("brown", (.045, .022, .016), .45)
+    mat("white", (.93, .93, .93), .25); mat("iris", c["iris"], .2)
     mat("pupil", (.035, .012, .006), .15); mat("shine", (1, 1, 1), .2, .9)
     mat("mouth", (.12, .012, .012), .6); mat("tongue", (.80, .13, .12), .4)
     mat("blush", (.75, .13, .11), .5); mat("red", (.62, .012, .025), .5)
     mat("plate", (.86, .83, .78), .22); mat("sauce", (.75, .2, .02), .3)
     mat("cloud", (.95, .95, .97), .8, .25); mat("meat", (.50, .15, .018), .38)
     mat("tear", (.35, .75, .92), .08, .15); mat("flame", (1, .4, 0), .5, 1.0, vcol=True)
+    for name, colour in c.get("extra", {}).items(): mat(name, colour)
     mat("bowl", (.10, .22, .55), .25); mat("steel", (.7, .7, .74), .25)
 
 
@@ -176,8 +180,9 @@ def mix(a, b, t):
     return tuple(p + (q - p) * t for p, q in zip(a, b))
 
 
-def paint_belly(o, w, zc, h, top, teal):
-    """Cream belly with grooves on the front of a skin mesh."""
+def paint_belly(o, w, zc, h, top, base):
+    """Light belly on the front of a skin mesh, with grooves if the pet has BELLY_LINES."""
+    light = PET["COLORS"]["light"]
     me = o.data
     a = me.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
     N = [v.normal.copy() for v in me.vertices]
@@ -185,19 +190,31 @@ def paint_belly(o, w, zc, h, top, teal):
         x, y, z = v.co
         r = math.sqrt((x / w) ** 2 + ((z - zc) / h) ** 2)
         k = (1 - smoothstep(.975, 1.0, r)) * (1 if y < 0 else 0) * (1 - smoothstep(top - .02, top, z))
-        c = mix(teal, CREAM, k)
-        if k > .5:
+        c = mix(base, light, k)
+        if k > .5 and PET.get("BELLY_LINES"):
             q = (z + .10 * (x / w) ** 2 * -1 - zc) / (h * .36)
             d = abs(q - round(q)) * h * .36
             g = 1 - smoothstep(0, .028, d)
-            c = mix(c, (.50, .36, .20), g * .55)
+            c = mix(c, tuple(q * .55 for q in light), g * .55)
             v.co -= n * .016 * g
         a.data[v.index].color = (*c, 1)
 
 
-def plain(o, teal):
+def plain(o, base):
     a = o.data.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
-    a.data.foreach_set("color", [c for _ in o.data.vertices for c in (*teal, 1)])
+    a.data.foreach_set("color", [c for _ in o.data.vertices for c in (*base, 1)])
+
+
+def paint_head(o, k):
+    """The pet's own markings: HEAD_COLOR(x, z, front, k) gives a colour or None. x and z count from the head's centre."""
+    if "HEAD_COLOR" not in PET:
+        return
+    a = o.data.color_attributes["Col"]
+    for v in o.data.vertices:
+        x, y, z = v.co
+        if not k.rnd or z > k.hz - k.hh * .8:
+            c = PET["HEAD_COLOR"](x, z - k.hz, y < 0, k)
+            if c: a.data[v.index].color = (*c, 1)
 
 
 # ---------- face, laid on the head by ray casts ----------
@@ -277,7 +294,7 @@ def eyes(f, mood, kind, pose=""):
             f.patch([(p[0] * .17, p[1] * .19) for p in FLAME], (i[0], i[1] - .03), "iris", .074, .012).data.materials[0] = MATS["shine_fire"]
         f.oval((i[0] + .055, i[1] + .10), .05, .058, "shine", .080, .012)
         if mood == "stuffed":
-            f.oval((c[0], c[1] + .03), w * 1.10, h * 1.12, "teal", .072, .035, cut="up")
+            f.oval((c[0], c[1] + .03), w * 1.10, h * 1.12, "lid", .072, .035, cut="up")
             f.line([(c[0] - w * 1.1, ez + .02), (c[0], ez + .035), (c[0] + w * 1.1, ez + .02)], [.018, .028, .018], "brown", .10)
         else:
             f.line([(c[0] + w * 1.02 * math.cos(a), ez + h * 1.02 * math.sin(a)) for a in [math.radians(d) for d in (12, 50, 90, 130, 168)]], [.012, .028, .032, .028, .012], "brown", .02)
@@ -298,8 +315,11 @@ def mouth(f, mood, kind, pose=""):
     z = -.40
     mood = {"waitingtap": "happy", "sleep": "waiting"}.get(pose, mood)
     big = 1.25 if kind == "round" else 1.0
-    for s in (-1, 1):
-        f.oval((s * .085, -.215), .030, .024, "mouth", .004)
+    if PET.get("NOSE") == "button":
+        f.oval((0, -.19), .115, .080, "brown", .01, .06)
+    else:
+        for s in (-1, 1):
+            f.oval((s * .085, -.215), .030, .024, "mouth", .004)
     if pose in ("stretch", "stuffedtap"):  # a yawn, a burp
         q = 1.0 if pose == "stretch" else .85
         f.oval((0, z - .04), .20 * q, .23 * q, "mouth", .006)
@@ -321,9 +341,9 @@ def mouth(f, mood, kind, pose=""):
     else:
         f.line([(-.27, z + .06), (-.14, z - .02), (0, z - .03), (.14, z - .02), (.27, z + .06)], [.012, .018, .018, .018, .012], "mouth", .002)
         fx, fz = .20, z + .02
-    for s in (-1, 1):
+    for s in (-1, 1) if PET.get("FANGS") else ():
         p = f.at(s * fx, fz, .012)
-        f.objs += tube([p, p + Vector((0, -.012, -.07)), p + Vector((0, -.006, -.135))], [.045, .035, .006], "cream", n=12, seg=12)
+        f.objs += tube([p, p + Vector((0, -.012, -.07)), p + Vector((0, -.006, -.135))], [.045, .035, .006], "light", n=12, seg=12)
     if pose == "hungrytap":  # drool
         f.oval((.20, z - .16), .045, .11, "tear", .02, .04)
     if mood == "stuffed" or pose in ("sleep", "eat", "happytap", "hungrytap"):
@@ -389,21 +409,31 @@ def bubble(c, k=1.0):
 
 def drumstick(d, k=1.0):
     ball(d + Vector((.12, 0, .06)) * k, (.23 * k, .15 * k, .19 * k), "meat", Matrix.Rotation(math.radians(-32), 3, "Y"))
-    tube([d + Vector((-.02, 0, -.03)) * k, d + Vector((-.16, 0, -.13)) * k, d + Vector((-.27, 0, -.20)) * k], [.10 * k, .05 * k, .042 * k], "cream")
+    tube([d + Vector((-.02, 0, -.03)) * k, d + Vector((-.16, 0, -.13)) * k, d + Vector((-.27, 0, -.20)) * k], [.10 * k, .05 * k, .042 * k], "light")
     for x, z in ((-.31, -.17), (-.27, -.26)):
-        ball(d + Vector((x, 0, z)) * k, .062 * k, "cream", seg=20)
+        ball(d + Vector((x, 0, z)) * k, .062 * k, "light", seg=20)
 
 
-def letters(body, loc, size=.95, m="orange", tilt=12):
+def letters(body, loc, size=.95, m="accent", tilt=12):
     cu = bpy.data.curves.new("q", "FONT"); cu.body = body; cu.size = size; cu.extrude = .07; cu.bevel_depth = .045 * size; cu.bevel_resolution = 4
     o = bpy.data.objects.new("q", cu); bpy.context.scene.collection.objects.link(o)
     cu.materials.append(MATS[m])
     o.location = loc; o.rotation_euler = (math.radians(90), math.radians(tilt), YAW)
 
 
-# ---------- the dragon ----------
-def limb(o, i, r0, r1, mid, m="teal"):
+# ---------- the pet ----------
+def limb(o, i, r0, r1, mid, m="base"):
     return tube([o, mid, i], [r0, (r0 + r1) / 2 * 1.02, r1], m, n=26)
+
+
+# muzzle: ((x, y as a share of the head's depth, z from the head's centre), (width, depth, height)). The mouth sits at z -.40
+MUZZLE = [((0, -.84, -.27), (.33, .30, .185)), ((0, -.62, -.44), (.40, .34, .20))]
+
+
+def skin_y(k, x, z):
+    """The y of the front of belly, chest and (for round) head at (x, z), to lay a bib, a badge or a beak on it."""
+    parts = [(k.bw, k.bd, k.bh, k.bz, .06 if k.sit else 0), (k.cw, k.cd, k.ch, k.cz, 0)] + ([(k.hw, k.hd, k.hh, k.hz, 0)] if k.rnd or z > k.hz - k.hh else [])
+    return -max(d * math.sqrt(max(0, 1 - (x / w) ** 2 - ((z - c) / h) ** 2)) + o for w, d, h, c, o in parts)
 
 
 def build(kind, name):
@@ -411,7 +441,7 @@ def build(kind, name):
     T = TYPES[kind]
     materials(kind)
     MATS["shine_fire"] = mat("shine_fire", (1, .55, .03), .4, .9)
-    teal = tuple(MATS["teal"].node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value)[:3]
+    base = tuple(MATS["base"].node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value)[:3]
     rnd = kind == "round"
     sit = mood == "stuffed"
     bw, bd, bh, bz = T["belly"]; cw, cd, ch, cz = T["chest"]
@@ -437,9 +467,9 @@ def build(kind, name):
     torso = [ball((0, -.06 if sit else 0, bz), (bw, bd, bh), None, seg=64), ball((0, 0, cz), (cw, cd, ch), None, seg=64)]
     if mood == "hungry" and not rnd:  # pinched waist
         torso[0].data.transform(Matrix.Translation((0, .05, 0)))
-    head = [ball((0, 0, hz), (hw, hd, hh), None, seg=64),
-            ball((0, -hd * .84, hz - .27), (.33, .30, .185), None, seg=48),
-            ball((0, -hd * .62, hz - .44), (.40, .34, .20), None, seg=48)]
+    head = [ball((0, 0, hz), (hw, hd, hh), None, seg=64)]
+    for (x, y, z), size in PET.get("MUZZLE", MUZZLE):
+        head.append(ball((x, y * hd, hz + z), size, None, seg=48))
     ck = T["cheek"] + (.20 if pose == "eat" else .12 if sit else 0)
     if ck:
         for s in (-1, 1):
@@ -447,22 +477,19 @@ def build(kind, name):
     top = hz - hh * (.98 if rnd else .7)
     if rnd:
         skin = fuse(torso + head, .026, 14)
-        paint_belly(skin, bw * .74, bz - .12, bh * .92, top, teal)
+        paint_belly(skin, bw * .74, bz - .12, bh * .92, top, base)
         h = skin
     else:
         body = fuse(torso)
-        paint_belly(body, bw * .70 if not sit else bw * .80, bz + .10, bh * 1.12, 9, teal)
-        h = fuse(head); plain(h, teal)
+        paint_belly(body, bw * .70 if not sit else bw * .80, bz + .10, bh * 1.12, 9, base)
+        h = fuse(head); plain(h, base)
     f = Face(h, hz, hd)
     eyes(f, mood, kind, pose); mouth(f, mood, kind, pose)
     H = f.objs + ([] if rnd else [h])
+    k = SimpleNamespace(kind=kind, mood=mood, pose=pose, rnd=rnd, sit=sit, hz=hz, hw=hw, hd=hd, hh=hh, bw=bw, bd=bd, bh=bh, bz=bz, cw=cw, cd=cd, cz=cz, ch=ch, sx=sx, sz=sz, T=T, base=base)
+    paint_head(h, k)
+    H += PET["head_parts"](k)
 
-    # horns, crest
-    for s in (-1, 1):
-        H += tube([(s * hw * .60, .05, hz + hh * .55), (s * hw * .84, .04, hz + hh * .82), (s * hw * .94, .02, hz + hh * 1.08), (s * hw * .84, 0, hz + hh * 1.33)], [.24, .22, .14, .025], "cream")
-    for i, a in enumerate((72, 108, 142, 172, 200)):
-        r = math.radians(a); k = 1 - i * .1
-        H.append(ball((0, -math.cos(r) * hd * 1.0, hz + math.sin(r) * hh * 1.02), (.175 * k, .33 * k, .30 * k), "orange", Matrix.Rotation(math.radians(90 - a), 3, "X")))
     if mood == "fired":
         z0, z1 = .50, .70
         V, F, n = [], [], 96
@@ -475,10 +502,10 @@ def build(kind, name):
             for j in range(n):
                 F.append((i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j))
         H.append(obj("band", V, F, "red"))
-        k = Vector((-hw * .86, .05, hz + .6 * hh))
-        H.append(ball(k, (.11, .12, .13), "red"))
+        knot = Vector((-hw * .86, .05, hz + .6 * hh))
+        H.append(ball(knot, (.11, .12, .13), "red"))
         for dz, w in ((.10, .12), (-.20, -.02)):
-            P = spline([k, k + Vector((-.28, .05, dz * .3 + .06)), k + Vector((-.55, .05, dz - .02)), k + Vector((-.86, .05, dz + .14 + w))], 24)
+            P = spline([knot, knot + Vector((-.28, .05, dz * .3 + .06)), knot + Vector((-.55, .05, dz - .02)), knot + Vector((-.86, .05, dz + .14 + w))], 24)
             V, F = [], []
             for i, p in enumerate(P):
                 r = .055 + .075 * i / 23
@@ -504,11 +531,12 @@ def build(kind, name):
     for s in (-1, 1):
         if sit:
             hip, ft = Vector((s * bw * .62, -.25, .30)), Vector((s * (bw * .74 + .16), -bd * .72 - .42, .36))
-            limb(hip, ft, lr * 1.15, lr * .95, (hip + ft) / 2)
-            ball(ft + Vector((0, -.08, .04)), (.30, .17, .35), "teal")
-            ball(ft + Vector((0, -.225, -.06)), (.16, .04, .17), "cream")
+            an = ft + Vector((0, .22, 0)) if "feet" in PET["COLORS"] else ft  # keep the leg out of a foot of another colour
+            limb(hip, an, lr * 1.15, lr * .95, (hip + an) / 2)
+            ball(ft + Vector((0, -.08, .04)), (.30, .17, .35), "feet")
+            ball(ft + Vector((0, -.225, -.06)), (.16, .04, .17), "toes")
             for x in (-.17, 0, .17):
-                ball(ft + Vector((x, -.20, .235 - abs(x) * .45)), (.075, .055, .085), "cream", seg=24)
+                ball(ft + Vector((x, -.20, .235 - abs(x) * .45)), (.075, .055, .085), "toes", seg=24)
             continue
         lift = mood == "happy" and s == (-1 if pose == "happytap" else 1) and pose not in ("eat", "stretch")
         fo = Vector((s * lx, -.14 - (.14 if rnd else 0), .15))
@@ -517,9 +545,9 @@ def build(kind, name):
         hip = Vector((s * lx * .82, 0, .62))
         an = fo + Vector((0, .12, .06))
         limb(hip, an, lr * 1.08, lr * .92, (hip + an) / 2 + Vector((s * .04, -.03, 0)))
-        ball(fo, (lr * 1.02, lr * 1.35, .165), "teal")
+        ball(fo, (lr * 1.02, lr * 1.35, .165), "feet")
         for x in (-.62, 0, .62):
-            ball(fo + Vector((x * lr, -lr * (1.22 - abs(x) * .35), -.035)), (.082, .085, .10), "cream", seg=24)
+            ball(fo + Vector((x * lr, -lr * (1.22 - abs(x) * .35), -.035)), (.082, .085, .10), "toes", seg=24)
 
     # arms
     ar = T["arm"]
@@ -549,10 +577,13 @@ def build(kind, name):
             Hn = Vector((s * .50, front - .52, bz + (.34 if not rnd else -.12))); E = Vector((s * (max(sx, bw) + .20), -.40, bz + .30))
         limb(S, Hn, ar * 1.12, ar * .95, E)
         fist = ar * 1.30
-        ball(Hn, fist, "teal")
+        if PET.get("HANDS") == "mitten":  # no fingers: flippers, paws, hooves
+            ball(Hn, (fist * .95, fist * .80, fist * 1.25), "base")
+        else:
+            ball(Hn, fist, "base")
         d = Vector((0, -.8, .25 if mood in ("fired", "happy") else -.3)).normalized()
-        for x in (-.55, 0, .55):
-            ball(Hn + d * fist * .72 + Vector((x * fist, 0, 0)), fist * .40, "teal", seg=20)
+        for x in (-.55, 0, .55) if PET.get("HANDS") != "mitten" else ():
+            ball(Hn + d * fist * .72 + Vector((x * fist, 0, 0)), fist * .40, "base", seg=20)
         if mood == "waiting" and s < 0:
             c = Hn + Vector((.24, -.22, .02))
             lathe(c, [(0, -.16), (.13, -.16), (.25, -.06), (.31, .10), (.32, .14), (.29, .14), (.23, -.02), (.12, -.10), (0, -.11)], "bowl")
@@ -560,50 +591,7 @@ def build(kind, name):
             tube([Hn + Vector((0, -.16, -.12)), Hn + Vector((.02, -.18, .18)), Hn + Vector((.05, -.18, .42))], [.028, .026, .026], "steel")
             ball(Hn + Vector((.07, -.18, .54)), (.095, .04, .14), "steel")
 
-    # wings
-    rot = {"hungry": -52, "fired": 24, "stuffed": -14, "happy": 26, "waiting": 0}[mood]
-    rot = {"sleep": -46, "stretch": 34, "eat": 6, "firedtap": 36, "happytap": 36, "waitingtap": 20, "hungrytap": -30, "stuffedtap": 8}.get(pose, rot)
-    if kind == "frail": rot -= 26 if mood != "hungry" else 6
-    k = T["wing"] * (1.22 if mood == "fired" else 1)
-    bx, by, wz = (bw * .86 if rnd else sx * .62), (.35 if rnd else .30), sz + (.10 if not rnd else .22)
-    for s in (-1, 1):
-        def W(u, v):
-            a = math.radians(rot)
-            return Vector((s * (bx + (u * math.cos(a) - v * math.sin(a)) * k), by + .16 * u * k, wz + (u * math.sin(a) + v * math.cos(a)) * k))
-        edge = [(0, 0), (.22, .30), (.50, .44), (.86, .24), (1.18, -.18), (.98, -.16), (.80, -.30), (.70, -.56), (.58, -.34), (.42, -.28), (.28, -.42), (.18, -.22)]
-        L = spline([(*p, 0) for p in edge] + [(0, 0, 0)], 97)[:-1]
-        c = (.50, .04)
-        V = []
-        for y in (-.018, .018):
-            V += [W(p.x, p.y) + Vector((0, y, 0)) for p in L] + [W(*c) + Vector((0, y * 2.2, 0))]
-        n = len(L); F = []
-        for j in range(n):
-            q = (j + 1) % n
-            F += [(j, q, n), (n + 1 + q, n + 1 + j, 2 * n + 1), (j, n + 1 + j, n + 1 + q, q)]
-        obj("wing", V, F, "orange")
-        tube([W(-.1, -.06), W(.22, .30), W(.50, .44), W(.86, .24), W(1.18, -.18)], [.075 * k ** .5, .07 * k ** .5, .062, .05, .018], "teal", n=36)
-        tube([W(.50, .44), W(.64, .0), W(.70, -.56)], [.05, .036, .014], "teal")
-        tube([W(.30, .36), W(.30, .0), W(.28, -.42)], [.045, .034, .014], "teal")
-
-    # tail, to the viewer's left
-    w = bw * .55
-    if mood == "hungry":
-        P = [(0, bd * .5, .42), (-w - .30, bd * .5 + .35, .24), (-w - .80, bd * .4 + .25, .12), (-w - 1.22, .30, .07)]
-        R = [.34, .27, .16, .035]
-    else:
-        P = [(0, bd * .5, .46), (-w - .40, bd * .5 + .35, .30), (-w - .92, bd * .4 + .25, .34), (-w - 1.18, .32, .66), (-w - 1.20, .28, .92)]
-        R = [.36, .30, .21, .12, .05]
-    if rnd: P = [Vector(p) + Vector((-.32, 0, .10)) for p in P]
-    if kind == "frail": R = [r * .72 for r in R]
-    tube(P, R, "teal")
-    C = spline(P, 24); Q = [v.x for v in spline([(r, 0, 0) for r in R], 24)]
-    for i in (9, 13, 17):
-        ball(C[i] + Vector((0, 0, Q[i] * .85)), (.12 * Q[i] / .2, .07, .10 * Q[i] / .2), "orange", seg=24)
-    tip = Vector(P[-1])
-    if mood == "hungry":
-        flame(tip + Vector((-.02, -.03, .06)), .13)
-    else:
-        flame(tip + Vector((0, -.02, .26)), {"fired": .72, "happy": .58}.get(mood, .52) * (.62 if kind == "frail" else 1))
+    PET["body_parts"](k)
 
     # scene props
     wide = max(bw, 0)
@@ -630,7 +618,7 @@ def build(kind, name):
     if pose == "sleep":
         e = max(hw, bw) * .72
         for i, q in enumerate((.42, .60, .82)):
-            letters("z", (e + i * .40, -.2, hz + hh * .72 + i * .44), q, "orange", 8)
+            letters("z", (e + i * .40, -.2, hz + hh * .72 + i * .44), q, "accent", 8)
     if pose == "eat":
         drumstick(bite, 1.55)
         for x, z in ((-.62, -.10), (.66, -.02), (.52, -.42), (-.50, -.46)):
@@ -644,7 +632,7 @@ def build(kind, name):
         if pose:
             flame((0, -.1, hz + hh + .85), .72, HEART, depth=.16, hot=(0, .02))
     if mood == "waiting" and pose != "meal":
-        letters("?" if not pose else "!", (1.12 if not rnd else 1.25, -.2, hz + (.82 if not pose else 1.02)) if not pose else (-1.45 if not rnd else -1.6, -.2, hz + .72), .95, "orange", 12 if not pose else -12)
+        letters("?" if not pose else "!", (1.12 if not rnd else 1.25, -.2, hz + (.82 if not pose else 1.02)) if not pose else (-1.45 if not rnd else -1.6, -.2, hz + .72), .95, "accent", 12 if not pose else -12)
 
 
 def scene_setup():
@@ -703,11 +691,17 @@ def crop(path, size, pad=.02):
     n.filepath_raw = path; n.file_format = "PNG"; n.save()
 
 
+# the pet file sees all the helpers above by name, with no import
+PET = dict(globals())
+with open(A.pet, encoding="utf-8") as fh:
+    exec(compile(fh.read(), A.pet, "exec"), PET)
+NAME = os.path.splitext(os.path.basename(A.pet))[0]
+
 todo = [tuple(x.split(":")) for x in A.only.split(",") if x] or [(b, m) for b in BODIES for m in MOODS + list(POSES)]
 os.makedirs(A.out, exist_ok=True)
 for kind, mood in todo:
     sc = scene_setup(); build(kind, mood); camera(sc, kind, mood)
-    sc.render.filepath = os.path.abspath(os.path.join(A.out, f"dragon_{kind}_{mood}.png"))
+    sc.render.filepath = os.path.abspath(os.path.join(A.out, f"{NAME}_{kind}_{mood}.png"))
     bpy.ops.render.render(write_still=True)
     crop(sc.render.filepath, A.size)
     print("DONE", kind, mood)

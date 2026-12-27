@@ -1,0 +1,34 @@
+{
+ "skill": "f578aba9.30a34958",
+ "harness": "1.1",
+ "name": "小龍熱量",
+ "prompt": "每天吃東西的熱量追蹤 widget，有 3D 小龍寵物。一開始依年紀、體重、身高換算體態，設定目標體重和運動習慣，算出每天該吃多少。顯示今天吃了多少 / 每日上限，填寫每餐吃了什麼。小龍每天更新一次就行，依昨天的飲食和運動改變：吃太多就吃撐，吃太少就餓肚子，有運動就熱血。拍照 ai 自己算卡路里，寫進 data.json。",
+ "look": {
+  "level": 4,
+  "style": "Dragon beside number",
+  "idea": "The dragon shows yesterday, the number shows today",
+  "hero": "calories eaten today beside the dragon",
+  "archetype": "picture",
+  "palette": "flat mint with deep green ink, dark green in dark mode, orange when over",
+  "type": "rounded"
+ },
+ "hosts": [
+  "raw.githubusercontent.com"
+ ],
+ "location": false,
+ "settings": [],
+ "connector": null,
+ "feed": true,
+ "updates": [
+  {
+   "kind": "clock",
+   "origin": "inferred",
+   "every": 240
+  },
+  {
+   "kind": "chat",
+   "origin": "asked",
+   "words": "拍照 ai 自己算卡路里"
+  }
+ ]
+}

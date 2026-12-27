@@ -1,0 +1,4 @@
+test/
+my-widget/
+__pycache__/
+.DS_Store

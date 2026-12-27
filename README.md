@@ -4,66 +4,46 @@
 
 ![精實又達標的小龍](images/dragon_fit_happy.png)
 
-## 需要準備
+## 選一條路
 
-- Claude Pro、Max 或 Ultra 訂閱
-- iPhone 或 iPad，iOS / iPadOS 26.4 以上，以及最新版 Claude app
-- 只有想換寵物時才需要：電腦、[Blender](https://www.blender.org/)、可放圖片的公開 GitHub repo
+| 你想要 | 需要 | 步驟 |
+| --- | --- | --- |
+| 直接用小龍 | iPhone | 3 → 4 |
+| 自己的寵物，AI 用 Blender 建模 | 電腦、Blender、能執行程式的 AI、GitHub 帳號 | 1（可跳過）→ 2 → 3 → 4 |
+| 自己的寵物，AI 只畫圖 | 會畫圖的 AI，以及上面除了 Blender 以外的東西 | 1 → 2 的「沒有 Blender」→ 3 → 4 |
 
-## 做法一：直接用小龍
+大家都需要：iPhone 或 iPad（iOS / iPadOS 26.4 以上）、最新版 Claude app、Claude 付費訂閱。
 
-1. 在 Claude 開新對話，貼上這段：
+## 步驟
 
-   ```text
-   幫我做一個 iPhone 主畫面 widget，名稱叫「小龍熱量」。
-   程式碼用這個檔案：https://raw.githubusercontent.com/junghsien1024/dragon-calorie-widget/main/widget/widget.js
-   它用 data.json 存拍照記錄的餐點（"feed": true），圖片來自 raw.githubusercontent.com。
-   data.json 一開始是空的：{"at": "<現在時間>", "meals": [], "days": []}
-   請先讀過並檢查程式碼，再建立只有我看得到的 widget。
-   ```
+每一步都是一段可以直接貼給 AI 的提示詞：
 
-2. 在 iPhone 的 Claude app 打開同一個對話，照卡片上的指示加到主畫面。
-3. 在 widget 上依序設定生理性別、年齡、身高、體重、目標體重和運動習慣。用中或大尺寸設定比較快。
+1. [設計角色](prompts/1-design.md)
+2. [建模](prompts/2-model.md)
+3. [建立 widget](prompts/3-widget.md)
+4. [設定拍照記錄](prompts/4-food-log.md)
 
-## 拍照記錄
+照片看不準油、醬和份量，熱量是估算值。
 
-把這段存到 Claude 的個人偏好設定，並換成你自己的 widget 連結：
+## 換成自己的寵物，是怎麼做到的
 
-```text
-我傳食物照片時，直接估算熱量並記錄，不要先問我問題，預設我全部吃完。
-記錄到我的 widget「小龍熱量」（<你的 widget 連結>）的 data.json：
-- meals 只放今天的餐點：{"day":"YYYY-MM-DD","meal":"breakfast|lunch|dinner|snack","name":"雞腿便當","kcal":780}
-- 今天以前的 meals 先加總到 days：{"day":"YYYY-MM-DD","kcal":1840,"exerciseMin":45}，再從 meals 移除。days 只留最近 30 天。
-- 我說有運動時，加到 days 裡今天的 exerciseMin，並把「分鐘 ×（MET − 1）」加到 exerciseMetMin；如果我給了消耗的 kcal，改加到 exerciseKcal。
-- 更新 "at" 為現在的 UTC 時間。只改 data.json，不要動其他檔案。
-記錄完只回一行：食物、熱量、今天總數。我說份量不對時，再修正那一筆。
-```
+![同一套動作做出來的柴柴](docs/shiba.png)
 
-之後在 Claude app 拍食物並送出就好。照片看不準油、醬和份量，熱量是估算值。
+![只靠這份說明做出來的企鵝](docs/penguin.png)
 
-## 做法二：換成自己的寵物
+體型、動作、表情、打光都寫好了，AI 只要寫一個小小的寵物檔：顏色、耳朵、尾巴、花紋。上面兩隻都是這樣做的，企鵝是一個沒看過這個專案的 AI 只讀這份說明做出來的。
 
-1. 填好寵物設定卡：
+| 檔案 | 用途 |
+| --- | --- |
+| [`.claude/skills/pet-modeler/SKILL.md`](.claude/skills/pet-modeler/SKILL.md) | 給 AI 的建模說明。用 Claude Code 打開這個資料夾就會自動載入 |
+| [`AGENTS.md`](AGENTS.md) | 給 Codex 等其他 AI 的入口 |
+| [`pets/dragon.py`](.claude/skills/pet-modeler/pets/dragon.py)、[`pets/shiba.py`](.claude/skills/pet-modeler/pets/shiba.py)、[`pets/penguin.py`](.claude/skills/pet-modeler/pets/penguin.py) | 三個寵物檔範例 |
+| [`scripts/petkit.py`](.claude/skills/pet-modeler/scripts/petkit.py) | 5 種體型 × 14 種動作的算圖引擎 |
+| [`scripts/check_images.py`](.claude/skills/pet-modeler/scripts/check_images.py) | 檢查 70 張圖，並拼成總覽圖 |
+| [`scripts/make_widget.py`](.claude/skills/pet-modeler/scripts/make_widget.py) | 產生你的寵物的 widget 檔案 |
+| [`food-log/SKILL.md`](food-log/SKILL.md) | 拍照記錄的說明，存到你的 Claude 帳號用 |
 
-   | 欄位 | 小龍的範例 |
-   | --- | --- |
-   | 物種 | 小龍 |
-   | 個性 | 愛吃、愛面子 |
-   | 胖的時候 | 圓成一顆球，飛不起來 |
-   | 精實的時候 | 展翅，眼神銳利 |
-   | 會跟著變的部位 | 翅膀、尾巴、火焰 |
-
-2. 用圖片工具生成角色的正面、側面、背面圖。請用原創角色，不要用有版權的角色。
-3. 把設定卡、角色圖和 `blender/dragon.py` 交給 Claude Code，請它照同樣的 5 種體型和 14 種動作改成你的寵物。
-4. 算圖：
-
-   ```sh
-   /Applications/Blender.app/Contents/MacOS/Blender -b -P blender/dragon.py -- --size 600 --samples 96 --out images
-   ```
-
-   先加上 `--only normal:hungry,round:happy --size 300 --samples 16` 試算兩張。
-
-5. 圖片取名為 `<寵物>_<體型>_<動作>.png`，放到你自己的公開 repo，再修改 `widget.js` 最上面的 `IMAGES` 和 `PET`。
+請用原創角色，不要用有版權的角色。放圖片的 GitHub repo 是公開的，不要放食物照片或身體資料。
 
 ## 小龍怎麼變
 
