@@ -332,13 +332,12 @@ def flame(loc, size, outline=FLAME, depth=.22, hot=(0, -.12), n=120, rings=16, b
 
 
 def blaze(k):
-    """The big fire behind the fired-up dragon: overlapping flames, tallest in the middle."""
-    for x, z, size, y in ((0, 2.25, 2.55, 2.3), (-.98, 1.85, 2.35, 2.0), (1.0, 1.85, 2.35, 2.05),
-                          (-1.62, 1.25, 1.9, 1.7), (1.62, 1.25, 1.9, 1.75), (-.55, 1.2, 2.2, 1.5), (.6, 1.2, 2.2, 1.55)):
+    """The fire behind the head and shoulders. It stays high and narrow, so that wings, waist and belly keep their outline."""
+    for x, z, size, y in ((0, 3.05, 1.75, 1.5), (-.62, 2.75, 1.40, 1.3), (.64, 2.75, 1.40, 1.35)):
         o = [(-p[0], p[1]) for p in FLAME] if x > 0 else FLAME
         flame((x * k + y * .25, y, z), size * k, o, depth=.03)
-    for x, z, q in ((-2.05, 2.55, .30), (2.1, 2.7, .32), (-1.45, 3.25, .24), (1.55, 3.35, .24)):
-        flame((x * k + .4, 1.6, z), q, depth=.1)
+    for x, z, q in ((-1.75, 3.05, .30), (1.80, 3.15, .32), (-1.25, 3.75, .24), (1.30, 3.85, .24)):
+        flame((x * k + .4, 1.2, z), q, depth=.1)
 
 
 # ---------- props ----------
